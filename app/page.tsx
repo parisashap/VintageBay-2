@@ -1,106 +1,76 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import { User } from "@supabase/supabase-js";
+import { useState, useEffect, useRef } from "react";
 import ListingGrid from "@/components/ListingGrid";
 import SearchForm, { SearchFormValues } from "@/components/SearchForm";
-import AuthButton from "@/components/AuthButton";
-import { getSupabaseBrowserClient } from "@/lib/supabase/client";
-import { Listing, SearchResponse } from "@/types/listing";
+import { Listing } from "@/types/listing";
 
 const PAGE_SIZE = 24;
+const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "";
+const SEARCH_PATH = API_BASE ? "/search" : "/api/search";
 
 const defaultValues: SearchFormValues = {
   keyword: "",
-  brand: "",
-  gender: "",
   maxPrice: "",
-  condition: "",
+  condition: "preowned",
   size: "",
-  color: "",
-  material: "",
-  era: "",
   sortBy: "best_match",
+  categoryId: "",
+  excludeTerms: "",
 };
 
 export default function HomePage() {
-  const supabaseEnabled = Boolean(
-    process.env.NEXT_PUBLIC_SUPABASE_URL && process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
-  );
   const [values, setValues] = useState<SearchFormValues>(defaultValues);
-  const [items, setItems] = useState<Listing[]>([]);
-  const [total, setTotal] = useState(0);
-  const [currentOffset, setCurrentOffset] = useState(0);
-  const [hasMoreResults, setHasMoreResults] = useState(false);
+  const [allItems, setAllItems] = useState<Listing[]>([]);
+  const [page, setPage] = useState(0);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [hasSearched, setHasSearched] = useState(false);
-  const [user, setUser] = useState<User | null>(null);
-  const [favoriteIds, setFavoriteIds] = useState<Set<string>>(new Set());
-  const [loadingFavoriteIds, setLoadingFavoriteIds] = useState<Set<string>>(new Set());
+  const [filtersOpen, setFiltersOpen] = useState(false);
 
-  const loadFavorites = useCallback(
-    async (userId: string) => {
-      if (!supabaseEnabled) return;
-      const supabase = getSupabaseBrowserClient();
-      const { data, error } = await supabase
-        .from("favorites")
-        .select("item_id")
-        .eq("user_id", userId);
+  const pageItems = allItems.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
+  const totalPages = Math.ceil(allItems.length / PAGE_SIZE);
+  const hasNext = page < totalPages - 1;
+  const hasPrev = page > 0;
 
-      if (error) {
-        setError(error.message);
-        return;
-      }
-
-      setFavoriteIds(new Set((data ?? []).map((row) => row.item_id as string)));
-    },
-    [supabaseEnabled],
-  );
+  const didPageChange = useRef(false);
 
   useEffect(() => {
-    if (!user) {
-      setFavoriteIds(new Set());
-      return;
+    if (didPageChange.current) {
+      window.scrollTo({ top: 0, behavior: "smooth" });
+      didPageChange.current = false;
     }
-    loadFavorites(user.id);
-  }, [loadFavorites, user]);
+  }, [page]);
 
-  const buildQuery = (targetOffset: number) => {
-    const params = new URLSearchParams({
-      keyword: values.keyword,
-      limit: String(PAGE_SIZE),
-      offset: String(targetOffset),
-    });
+  const goToPage = (next: number) => {
+    didPageChange.current = true;
+    setPage(next);
+  };
 
-    if (values.maxPrice) params.set("maxPrice", values.maxPrice);
-    if (values.brand.trim()) params.set("brand", values.brand.trim());
-    if (values.gender) params.set("gender", values.gender);
-    if (values.condition) params.set("condition", values.condition);
-    if (values.size.trim()) params.set("size", values.size.trim());
-    if (values.color.trim()) params.set("color", values.color.trim());
-    if (values.material.trim()) params.set("material", values.material.trim());
-    if (values.era) params.set("era", values.era);
-    params.set("sortBy", values.sortBy);
-
+  const buildQuery = (v: SearchFormValues) => {
+    const params = new URLSearchParams({ keyword: v.keyword });
+    if (v.maxPrice) params.set("maxPrice", v.maxPrice);
+    if (v.condition) params.set("condition", v.condition);
+    if (v.size.trim()) params.set("size", v.size.trim());
+    if (v.categoryId) params.set("categoryId", v.categoryId);
+    if (v.excludeTerms.trim()) params.set("excludeTerms", v.excludeTerms.trim());
+    params.set("sortBy", v.sortBy);
     return params.toString();
   };
 
-  const runSearch = async (targetOffset: number) => {
+  const runSearch = async (v: SearchFormValues) => {
     setLoading(true);
     setError(null);
-
+    setPage(0);
+    setAllItems([]);
     try {
-      const res = await fetch(`/api/search?${buildQuery(targetOffset)}`);
+      const res = await fetch(`${API_BASE}${SEARCH_PATH}?${buildQuery(v)}`);
       if (!res.ok) {
-        const errorBody = await res.json().catch(() => ({}));
-        throw new Error(errorBody.error || "Search failed");
+        const body = await res.json().catch(() => ({}));
+        throw new Error((body as { error?: string }).error || "Search failed");
       }
-      const data = (await res.json()) as SearchResponse;
-      setTotal(data.total);
-      setCurrentOffset(data.offset);
-      setHasMoreResults(data.hasMore);
-      setItems(data.items);
+      const data = await res.json() as { items: Listing[]; total: number };
+      setAllItems(data.items);
       setHasSearched(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Something went wrong");
@@ -109,162 +79,115 @@ export default function HomePage() {
     }
   };
 
-  const onSubmit = () => {
-    setItems([]);
-    setCurrentOffset(0);
-    setHasMoreResults(false);
-    runSearch(0);
-  };
-
-  const onNextPage = () => {
-    runSearch(currentOffset + PAGE_SIZE);
-  };
-
-  const onPreviousPage = () => {
-    runSearch(Math.max(0, currentOffset - PAGE_SIZE));
-  };
-
-  const onToggleFavorite = async (item: Listing) => {
-    if (!supabaseEnabled) {
-      setError("Supabase is not configured yet.");
-      return;
-    }
-
-    if (!user) {
-      setError("Sign in to save favorites.");
-      return;
-    }
-
-    const supabase = getSupabaseBrowserClient();
-
-    setLoadingFavoriteIds((prev) => new Set(prev).add(item.id));
-    setError(null);
-
-    try {
-      if (favoriteIds.has(item.id)) {
-        const { error } = await supabase
-          .from("favorites")
-          .delete()
-          .eq("user_id", user.id)
-          .eq("item_id", item.id);
-        if (error) throw error;
-
-        setFavoriteIds((prev) => {
-          const next = new Set(prev);
-          next.delete(item.id);
-          return next;
-        });
-      } else {
-        const { error } = await supabase.from("favorites").insert({
-          user_id: user.id,
-          item_id: item.id,
-          title: item.title,
-          image_url: item.image ?? null,
-          item_url: item.url,
-          price_value: item.price,
-          price_currency: item.currency,
-        });
-        if (error) throw error;
-
-        setFavoriteIds((prev) => new Set(prev).add(item.id));
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to update favorite.");
-    } finally {
-      setLoadingFavoriteIds((prev) => {
-        const next = new Set(prev);
-        next.delete(item.id);
-        return next;
-      });
-    }
-  };
+  const onSubmit = () => runSearch(values);
 
   return (
-    <main className="min-h-screen bg-gradient-to-b from-stone-50 via-stone-50 to-stone-100 px-4 py-10">
-      <div className="mx-auto flex w-full flex-col gap-8">
-        <header className="space-y-4">
-          <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
-            <div className="space-y-3">
-              <p className="market-sans-title text-4xl font-bold tracking-tight text-stone-900 md:text-5xl">
-                VintagEbay
-              </p>
-              <h1 className="text-xl font-semibold text-stone-700 md:text-2xl">
-                Discover vintage pieces without the clutter.
-              </h1>
-              <p className="max-w-2xl text-sm text-stone-600">
-                Search eBay listings, filter by condition and price, and keep paging until you find
-                the perfect find.
-              </p>
-            </div>
-            {supabaseEnabled ? (
-              <AuthButton onUserChange={setUser} />
-            ) : null}
-          </div>
-        </header>
+    <div className="min-h-screen bg-[#FDF6F0]">
 
-        <div className="grid gap-6 lg:grid-cols-[340px_minmax(0,1fr)] lg:items-start">
-          <aside className="order-1 lg:order-1 lg:sticky lg:top-2 lg:w-[340px]">
-            <SearchForm values={values} onChange={setValues} onSubmit={onSubmit} loading={loading} />
-          </aside>
-          <section className="order-2 space-y-6 lg:order-2">
-            {hasSearched && !loading && (
-              <div className="text-sm font-medium text-stone-600">Found {total} listings</div>
-            )}
-
-            {error && (
-              <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
-                {error}
-              </div>
-            )}
-
-            {loading && !items.length && (
-              <div className="rounded-2xl bg-white/70 p-10 text-center text-sm text-stone-500">
-                Loading results...
-              </div>
-            )}
-
-            {!loading && hasSearched && items.length > 0 && (
-              <ListingGrid
-                items={items}
-                canFavorite={Boolean(user) && supabaseEnabled}
-                favoriteIds={favoriteIds}
-                loadingFavoriteIds={loadingFavoriteIds}
-                onToggleFavorite={onToggleFavorite}
+      {/* Top bar */}
+      <header className="border-b border-pink-100 bg-[#FDF6F0] px-6 py-4">
+        <div className="mx-auto max-w-screen-xl">
+          <form className="flex flex-col gap-3 sm:flex-row sm:items-center sm:gap-4" onSubmit={(e) => { e.preventDefault(); onSubmit(); }}>
+            <span className="text-2xl font-bold tracking-tight whitespace-nowrap">VintagEbay</span>
+            <div className="flex flex-1 gap-2">
+              <input
+                className="flex-1 rounded-full border border-stone-300 px-5 py-2.5 text-sm focus:border-stone-400 focus:outline-none focus:ring-0"
+                placeholder="Search for vintage clothing..."
+                value={values.keyword}
+                onChange={(e) => setValues({ ...values, keyword: e.target.value })}
               />
-            )}
-
-            {hasSearched && !items.length && !loading && !error && (
-              <div className="rounded-2xl border border-dashed border-stone-300 bg-white/70 p-10 text-center text-sm text-stone-500">
-                No listings found. Try widening your search.
-              </div>
-            )}
-          </section>
+              <button
+                type="submit"
+                disabled={loading}
+                className="rounded-full bg-stone-900 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-stone-700 disabled:opacity-50"
+              >
+                Search
+              </button>
+            </div>
+          </form>
         </div>
+      </header>
 
-        {hasSearched && items.length > 0 && (
-          <div className="flex items-center justify-between">
-            <div className="text-xs text-stone-500">
-              Page {Math.floor(currentOffset / PAGE_SIZE) + 1} · Showing {items.length} listings
-            </div>
-            <div className="flex items-center gap-2">
-              <button
-                onClick={onPreviousPage}
-                disabled={loading || currentOffset === 0}
-                className="rounded-lg border border-stone-300 bg-white px-4 py-2 text-sm font-semibold text-stone-800 transition hover:border-stone-500 disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                Previous
-              </button>
-              <button
-                onClick={onNextPage}
-                disabled={loading || !hasMoreResults}
-                className="rounded-lg border border-stone-300 bg-white px-4 py-2 text-sm font-semibold text-stone-800 transition hover:border-stone-500 disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                Next
-              </button>
-            </div>
+      {/* Body */}
+      <div className="mx-auto max-w-screen-xl flex flex-col md:flex-row gap-6 pl-2 pr-6 py-6">
+
+        {/* Filters sidebar */}
+        <aside className="w-full md:w-44 md:shrink-0 md:sticky md:top-4 md:self-start">
+          <button
+            type="button"
+            className="flex w-full items-center justify-between py-2 text-sm font-semibold text-stone-700 md:hidden"
+            onClick={() => setFiltersOpen((o) => !o)}
+          >
+            <span>Filters</span>
+            <span className="text-stone-400">{filtersOpen ? "▲" : "▼"}</span>
+          </button>
+          <div className={filtersOpen ? "block" : "hidden md:block"}>
+            <SearchForm values={values} onChange={setValues} onSubmit={onSubmit} loading={loading} />
           </div>
-        )}
+        </aside>
+
+        {/* Results */}
+        <section className="flex-1 min-w-0 space-y-4">
+          {hasSearched && !loading && allItems.length > 0 && (
+            <div className="text-sm text-stone-500">
+              {allItems.length} curated vintage picks
+            </div>
+          )}
+
+          {error && (
+            <div className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+              {error}
+            </div>
+          )}
+
+          {!hasSearched && !loading && (
+            <div className="py-20 text-center space-y-2">
+              <p className="text-sm text-stone-400">Search for something vintage to get started.</p>
+              <p className="text-xs text-stone-300">Try "vintage levi jeans", "y2k baby tee", or "90s windbreaker"</p>
+            </div>
+          )}
+
+          {loading && (
+            <div className="py-20 text-center text-sm text-stone-400">
+              Curating your picks...
+            </div>
+          )}
+
+          {!loading && hasSearched && pageItems.length > 0 && (
+            <ListingGrid items={pageItems} />
+          )}
+
+          {hasSearched && !loading && allItems.length === 0 && !error && (
+            <div className="py-20 text-center text-sm text-stone-400">
+              No listings found. Try widening your search.
+            </div>
+          )}
+
+          {allItems.length > PAGE_SIZE && !loading && (
+            <div className="flex items-center justify-between pt-4">
+              <div className="text-xs text-stone-400">
+                Page {page + 1} of {totalPages} · {pageItems.length} listings
+              </div>
+              <div className="flex gap-2">
+                <button
+                  onClick={() => goToPage(page - 1)}
+                  disabled={!hasPrev}
+                  className="rounded-lg border border-stone-300 px-4 py-2 text-sm font-medium text-stone-700 hover:bg-stone-50 disabled:opacity-40"
+                >
+                  Previous
+                </button>
+                <button
+                  onClick={() => goToPage(page + 1)}
+                  disabled={!hasNext}
+                  className="rounded-lg border border-stone-300 px-4 py-2 text-sm font-medium text-stone-700 hover:bg-stone-50 disabled:opacity-40"
+                >
+                  Next
+                </button>
+              </div>
+            </div>
+          )}
+        </section>
       </div>
-    </main>
+    </div>
   );
 }

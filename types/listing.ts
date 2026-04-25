@@ -4,12 +4,14 @@ export type Listing = {
   price: number;
   currency: string;
   condition: string;
+  conditionId?: string;
   brand?: string;
   size?: string;
   color?: string;
   material?: string;
   createdAt?: string;
   vintageConfidence: number;
+  themes?: string[];
   availableQuantity?: number;
   hasMultiSizeOffer?: boolean;
   shipping?: string;

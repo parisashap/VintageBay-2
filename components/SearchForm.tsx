@@ -1,16 +1,15 @@
-import React, { useState } from "react";
+import { useEffect, useState } from "react";
+
+type TaxonomyCategory = { id: string; name: string };
 
 export type SearchFormValues = {
   keyword: string;
-  brand: string;
-  gender: "" | "men" | "women";
   maxPrice: string;
-  condition: string;
+  condition: "" | "preowned" | "used" | "new";
   size: string;
-  color: string;
-  material: string;
-  era: "" | "70s" | "80s" | "90s" | "y2k" | "2000s" | "2000";
   sortBy: "best_match" | "price_low" | "price_high" | "newest";
+  categoryId: string;
+  excludeTerms: string;
 };
 
 type SearchFormProps = {
@@ -20,192 +19,209 @@ type SearchFormProps = {
   loading: boolean;
 };
 
+const inputClass = "w-full bg-transparent py-1.5 text-sm text-stone-900 placeholder-stone-300 border-b border-stone-200 focus:border-stone-500 focus:outline-none";
+const selectClass = "w-full bg-transparent py-1.5 text-sm text-stone-900 border-b border-stone-200 focus:border-stone-500 focus:outline-none";
+const labelClass = "block text-[11px] font-semibold uppercase tracking-widest text-stone-400 mb-1";
+
+const TOP_SIZES = ["XS", "S", "M", "L", "XL", "XXL"];
+
 export default function SearchForm({ values, onChange, onSubmit, loading }: SearchFormProps) {
-  const [showMoreFilters, setShowMoreFilters] = useState(false);
-  const advancedFiltersActive = Boolean(
-    values.brand.trim() ||
-      values.gender ||
-      values.condition ||
-      values.size.trim() ||
-      values.color.trim() ||
-      values.material.trim() ||
-      values.era,
-  );
+  const [topCategories, setTopCategories] = useState<TaxonomyCategory[]>([]);
+  const [subCategories, setSubCategories] = useState<TaxonomyCategory[]>([]);
+  const [selectedTopId, setSelectedTopId] = useState("");
+  const [sizeType, setSizeType] = useState<"" | "tops" | "bottoms">("");
+  const [waist, setWaist] = useState("");
+  const [inseam, setInseam] = useState("");
+
+  const apiBase = process.env.NEXT_PUBLIC_API_URL ?? "";
+  const taxonomyPath = (parentId: string) =>
+    apiBase ? `${apiBase}/taxonomy?parentId=${parentId}` : `/api/taxonomy?parentId=${parentId}`;
+
+  useEffect(() => {
+    fetch(taxonomyPath("11450"))
+      .then((r) => r.json())
+      .then((data: TaxonomyCategory[]) => setTopCategories(data))
+      .catch(() => {});
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (!selectedTopId) { setSubCategories([]); return; }
+    fetch(taxonomyPath(selectedTopId))
+      .then((r) => r.json())
+      .then((data: TaxonomyCategory[]) => setSubCategories(data))
+      .catch(() => {});
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedTopId]);
+
+  const handleTopCategory = (id: string) => {
+    setSelectedTopId(id);
+    setSubCategories([]);
+    onChange({ ...values, categoryId: id });
+  };
+
+  const handleSubCategory = (id: string) => {
+    onChange({ ...values, categoryId: id || selectedTopId });
+  };
 
   return (
-    <form
-      className="space-y-4 rounded-2xl bg-white/90 p-4 shadow-sm ring-1 ring-stone-200"
-      onSubmit={(event) => {
-        event.preventDefault();
-        onSubmit();
-      }}
-    >
-      <div className="space-y-1">
-        <p className="text-xs font-semibold uppercase tracking-[0.2em] text-stone-500">Filters</p>
-        <p className="text-sm text-stone-600">Refine your search</p>
-      </div>
-      <div>
-        <label className="text-xs font-semibold uppercase tracking-wide text-stone-500">
-          Keyword
-        </label>
-        <input
-          className="mt-1 w-full rounded-lg border border-stone-200 bg-white px-3 py-2 text-sm focus:border-stone-400 focus:outline-none"
-          placeholder="e.g. leather jacket"
-          value={values.keyword}
-          onChange={(event) => onChange({ ...values, keyword: event.target.value })}
-          required
-        />
-      </div>
-      <div>
-        <label className="text-xs font-semibold uppercase tracking-wide text-stone-500">
-          Max price (optional)
-        </label>
+    <form className="flex flex-col" onSubmit={(e) => { e.preventDefault(); onSubmit(); }}>
+      <p className="text-[11px] font-bold uppercase tracking-widest text-stone-400 mb-4">Filters</p>
+
+      {topCategories.length > 0 && (
+        <>
+          <div className="py-3">
+            <label className={labelClass}>Category</label>
+            <select className={selectClass} value={selectedTopId} onChange={(e) => handleTopCategory(e.target.value)}>
+              <option value="">All Clothing</option>
+              {topCategories.map((cat) => (
+                <option key={cat.id} value={cat.id}>{cat.name}</option>
+              ))}
+            </select>
+            {subCategories.length > 0 && (
+              <select className={`${selectClass} mt-2`} value={values.categoryId === selectedTopId ? "" : values.categoryId} onChange={(e) => handleSubCategory(e.target.value)}>
+                <option value="">All in category</option>
+                {subCategories.map((cat) => (
+                  <option key={cat.id} value={cat.id}>{cat.name}</option>
+                ))}
+              </select>
+            )}
+          </div>
+          <hr className="border-stone-100" />
+        </>
+      )}
+
+      <div className="py-3">
+        <label className={labelClass}>Max price</label>
         <input
           type="number"
           min="0"
           step="1"
-          className="mt-1 w-full rounded-lg border border-stone-200 bg-white px-3 py-2 text-sm focus:border-stone-400 focus:outline-none"
+          className={inputClass}
           placeholder="e.g. 120"
           value={values.maxPrice}
-          onChange={(event) => onChange({ ...values, maxPrice: event.target.value })}
+          onChange={(e) => onChange({ ...values, maxPrice: e.target.value })}
         />
       </div>
-      <div>
-        <label className="text-xs font-semibold uppercase tracking-wide text-stone-500">
-          Sort
-        </label>
-        <select
-          className="mt-1 w-full rounded-lg border border-stone-200 bg-white px-3 py-2 text-sm focus:border-stone-400 focus:outline-none"
-          value={values.sortBy}
-          onChange={(event) =>
-            onChange({ ...values, sortBy: event.target.value as SearchFormValues["sortBy"] })
-          }
-        >
-          <option value="best_match">Best vintage match</option>
-          <option value="price_low">Price low</option>
-          <option value="price_high">Price high</option>
-          <option value="newest">Newest</option>
+      <hr className="border-stone-100" />
+
+      <div className="py-3">
+        <label className={labelClass}>Condition</label>
+        <select className={selectClass} value={values.condition} onChange={(e) => onChange({ ...values, condition: e.target.value as SearchFormValues["condition"] })}>
+          <option value="">Any</option>
+          <option value="preowned">Pre-owned</option>
+          <option value="used">Used</option>
+          <option value="new">New</option>
         </select>
       </div>
-      <div>
-        <button
-          type="button"
-          onClick={() => setShowMoreFilters((prev) => !prev)}
-          className="w-full rounded-lg border border-stone-300 bg-stone-50 px-3 py-2 text-sm font-medium text-stone-700 transition hover:border-stone-400 hover:bg-stone-100"
-          aria-expanded={showMoreFilters}
-        >
-          {showMoreFilters
-            ? "Hide more filters"
-            : advancedFiltersActive
-              ? "More filters (active)"
-              : "More filters"}
-        </button>
+      <hr className="border-stone-100" />
+
+      <div className="py-3">
+        <label className={labelClass}>Size</label>
+        <div className="flex gap-1 mb-2">
+          {(["", "tops", "bottoms"] as const).map((t) => (
+            <button
+              key={t || "any"}
+              type="button"
+              onClick={() => {
+                setSizeType(t);
+                setWaist("");
+                setInseam("");
+                onChange({ ...values, size: "" });
+              }}
+              className={`flex-1 rounded py-1 text-[11px] font-medium border transition ${sizeType === t ? "bg-stone-900 text-white border-stone-900" : "text-stone-500 border-stone-200 hover:border-stone-400"}`}
+            >
+              {t === "" ? "Any" : t === "tops" ? "Tops" : "Bottoms"}
+            </button>
+          ))}
+        </div>
+
+        {sizeType === "tops" && (
+          <div className="flex flex-wrap gap-1">
+            {TOP_SIZES.map((s) => {
+              const selected = values.size.split(",").map(v => v.trim()).filter(Boolean);
+              const isActive = selected.includes(s);
+              return (
+              <button
+                key={s}
+                type="button"
+                onClick={() => {
+                  const next = isActive ? selected.filter(v => v !== s) : [...selected, s];
+                  onChange({ ...values, size: next.join(",") });
+                }}
+                className={`rounded px-2 py-1 text-xs font-medium border transition ${isActive ? "bg-stone-900 text-white border-stone-900" : "text-stone-600 border-stone-200 hover:border-stone-400"}`}
+              >
+                {s}
+              </button>
+              );
+            })}
+          </div>
+        )}
+
+        {sizeType === "bottoms" && (
+          <div className="flex items-center gap-1">
+            <input
+              type="number"
+              min="20"
+              max="50"
+              className={`${inputClass} w-full`}
+              placeholder="W"
+              value={waist}
+              onChange={(e) => {
+                setWaist(e.target.value);
+                const combined = e.target.value && inseam ? `${e.target.value}x${inseam}` : "";
+                onChange({ ...values, size: combined });
+              }}
+            />
+            <span className="text-stone-400 text-sm">×</span>
+            <input
+              type="number"
+              min="20"
+              max="40"
+              className={`${inputClass} w-full`}
+              placeholder="L"
+              value={inseam}
+              onChange={(e) => {
+                setInseam(e.target.value);
+                const combined = waist && e.target.value ? `${waist}x${e.target.value}` : "";
+                onChange({ ...values, size: combined });
+              }}
+            />
+          </div>
+        )}
       </div>
-      {showMoreFilters && (
-        <>
-          <div>
-            <label className="text-xs font-semibold uppercase tracking-wide text-stone-500">
-              Brand (optional)
-            </label>
-            <input
-              className="mt-1 w-full rounded-lg border border-stone-200 bg-white px-3 py-2 text-sm focus:border-stone-400 focus:outline-none"
-              placeholder="e.g. Levi's"
-              value={values.brand}
-              onChange={(event) => onChange({ ...values, brand: event.target.value })}
-            />
-          </div>
-          <div>
-            <label className="text-xs font-semibold uppercase tracking-wide text-stone-500">
-              Shop for
-            </label>
-            <select
-              className="mt-1 w-full rounded-lg border border-stone-200 bg-white px-3 py-2 text-sm focus:border-stone-400 focus:outline-none"
-              value={values.gender}
-              onChange={(event) =>
-                onChange({ ...values, gender: event.target.value as SearchFormValues["gender"] })
-              }
-            >
-              <option value="">Any</option>
-              <option value="men">Men</option>
-              <option value="women">Women</option>
-            </select>
-          </div>
-          <div>
-            <label className="text-xs font-semibold uppercase tracking-wide text-stone-500">
-              Condition
-            </label>
-            <select
-              className="mt-1 w-full rounded-lg border border-stone-200 bg-white px-3 py-2 text-sm focus:border-stone-400 focus:outline-none"
-              value={values.condition}
-              onChange={(event) => onChange({ ...values, condition: event.target.value })}
-            >
-              <option value="">Any</option>
-              <option value="used">Used</option>
-              <option value="new">New</option>
-            </select>
-          </div>
-          <div>
-            <label className="text-xs font-semibold uppercase tracking-wide text-stone-500">
-              Size
-            </label>
-            <input
-              className="mt-1 w-full rounded-lg border border-stone-200 bg-white px-3 py-2 text-sm focus:border-stone-400 focus:outline-none"
-              placeholder="e.g. small"
-              value={values.size}
-              onChange={(event) => onChange({ ...values, size: event.target.value })}
-            />
-          </div>
-          <div>
-            <label className="text-xs font-semibold uppercase tracking-wide text-stone-500">
-              Color
-            </label>
-            <input
-              className="mt-1 w-full rounded-lg border border-stone-200 bg-white px-3 py-2 text-sm focus:border-stone-400 focus:outline-none"
-              placeholder="e.g. black"
-              value={values.color}
-              onChange={(event) => onChange({ ...values, color: event.target.value })}
-            />
-          </div>
-          <div>
-            <label className="text-xs font-semibold uppercase tracking-wide text-stone-500">
-              Material
-            </label>
-            <input
-              className="mt-1 w-full rounded-lg border border-stone-200 bg-white px-3 py-2 text-sm focus:border-stone-400 focus:outline-none"
-              placeholder="e.g. cotton"
-              value={values.material}
-              onChange={(event) => onChange({ ...values, material: event.target.value })}
-            />
-          </div>
-          <div>
-            <label className="text-xs font-semibold uppercase tracking-wide text-stone-500">
-              Era
-            </label>
-            <select
-              className="mt-1 w-full rounded-lg border border-stone-200 bg-white px-3 py-2 text-sm focus:border-stone-400 focus:outline-none"
-              value={values.era}
-              onChange={(event) =>
-                onChange({ ...values, era: event.target.value as SearchFormValues["era"] })
-              }
-            >
-              <option value="">Any era</option>
-              <option value="70s">70s</option>
-              <option value="80s">80s</option>
-              <option value="90s">90s</option>
-              <option value="y2k">Y2K</option>
-              <option value="2000s">2000s</option>
-              <option value="2000">2000</option>
-            </select>
-          </div>
-        </>
-      )}
+      <hr className="border-stone-100" />
+
+      <div className="py-3">
+        <label className={labelClass}>Sort</label>
+        <select className={selectClass} value={values.sortBy} onChange={(e) => onChange({ ...values, sortBy: e.target.value as SearchFormValues["sortBy"] })}>
+          <option value="best_match">Best match</option>
+          <option value="price_low">Price: low to high</option>
+          <option value="price_high">Price: high to low</option>
+          <option value="newest">Newest first</option>
+        </select>
+      </div>
+
+      <hr className="border-stone-100" />
+
+      <div className="py-3">
+        <label className={labelClass}>Exclude words</label>
+        <input
+          className={inputClass}
+          placeholder="e.g. patched, faded"
+          value={values.excludeTerms}
+          onChange={(e) => onChange({ ...values, excludeTerms: e.target.value })}
+        />
+        <p className="mt-1 text-[10px] text-stone-300">comma-separated</p>
+      </div>
+
       <div className="pt-2">
         <button
           type="submit"
           disabled={loading}
-          className="w-full rounded-lg bg-stone-900 px-4 py-2 text-sm font-semibold text-white transition hover:bg-stone-700 disabled:cursor-not-allowed disabled:bg-stone-400"
+          className="w-full rounded-lg bg-stone-900 py-2 text-sm font-semibold text-white transition hover:bg-stone-700 disabled:opacity-50"
         >
-          {loading ? "Searching..." : "Search"}
+          Apply Filters
         </button>
       </div>
     </form>

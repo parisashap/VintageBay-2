@@ -3,9 +3,19 @@ import { searchEbay } from "@/lib/ebay";
 
 export const runtime = "nodejs";
 
+type CacheEntry = { data: unknown; expiresAt: number };
+const searchCache = new Map<string, CacheEntry>();
+const CACHE_TTL_MS = 5 * 60 * 1000;
+
 export async function GET(req: NextRequest) {
   try {
     const { searchParams } = new URL(req.url);
+    const cacheKey = searchParams.toString();
+
+    const cached = searchCache.get(cacheKey);
+    if (cached && Date.now() < cached.expiresAt) {
+      return NextResponse.json(cached.data);
+    }
 
     const keyword = searchParams.get("keyword") ?? "";
     const brand = searchParams.get("brand") ?? undefined;
@@ -33,6 +43,7 @@ export async function GET(req: NextRequest) {
     const condition = searchParams.get("condition") as
       | "new"
       | "used"
+      | "preowned"
       | null;
     const limit = searchParams.get("limit");
     const offset = searchParams.get("offset");
@@ -56,6 +67,7 @@ export async function GET(req: NextRequest) {
       offset: offset ? Number(offset) : 0,
     });
 
+    searchCache.set(cacheKey, { data, expiresAt: Date.now() + CACHE_TTL_MS });
     return NextResponse.json(data);
   } catch (error) {
     const message = error instanceof Error ? error.message : "Unknown error";
