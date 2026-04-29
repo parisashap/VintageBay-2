@@ -15,6 +15,8 @@ export type Listing = {
   availableQuantity?: number;
   hasMultiSizeOffer?: boolean;
   shipping?: string;
+  shippingCost?: number;
+  isAuction?: boolean;
   image?: string;
   url: string;
 };

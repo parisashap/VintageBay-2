@@ -9,6 +9,12 @@ const PAGE_SIZE = 24;
 const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "";
 const SEARCH_PATH = API_BASE ? "/search" : "/api/search";
 
+const SECTION_CATEGORY: Record<string, string> = {
+  women: "15724",
+  men: "1059",
+  kids: "171146",
+};
+
 const defaultValues: SearchFormValues = {
   keyword: "",
   maxPrice: "",
@@ -17,7 +23,25 @@ const defaultValues: SearchFormValues = {
   sortBy: "best_match",
   categoryId: "",
   excludeTerms: "",
+  section: "",
 };
+
+function SkeletonGrid() {
+  return (
+    <div className="grid gap-x-4 gap-y-6 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+      {Array.from({ length: 12 }).map((_, i) => (
+        <div key={i} className="flex flex-col gap-2 animate-pulse">
+          <div className="aspect-[4/5] rounded-lg bg-stone-200" />
+          <div className="flex flex-col gap-1.5 px-0.5">
+            <div className="h-3 rounded bg-stone-200 w-full" />
+            <div className="h-3 rounded bg-stone-200 w-2/3" />
+            <div className="h-4 rounded bg-stone-200 w-1/3 mt-1" />
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
 
 export default function HomePage() {
   const [values, setValues] = useState<SearchFormValues>(defaultValues);
@@ -52,8 +76,11 @@ export default function HomePage() {
     if (v.maxPrice) params.set("maxPrice", v.maxPrice);
     if (v.condition) params.set("condition", v.condition);
     if (v.size.trim()) params.set("size", v.size.trim());
-    if (v.categoryId) params.set("categoryId", v.categoryId);
+    const categoryId = v.section ? SECTION_CATEGORY[v.section] : v.categoryId;
+    if (categoryId) params.set("categoryId", categoryId);
     if (v.excludeTerms.trim()) params.set("excludeTerms", v.excludeTerms.trim());
+    if (v.section === "men") params.set("gender", "men");
+    if (v.section === "women") params.set("gender", "women");
     params.set("sortBy", v.sortBy);
     return params.toString();
   };
@@ -80,6 +107,11 @@ export default function HomePage() {
   };
 
   const onSubmit = () => runSearch(values);
+
+  // Warm the Lambda on page load so the user's first search avoids a cold start
+  useEffect(() => {
+    fetch(`${API_BASE}${SEARCH_PATH}?warmup=true`).catch(() => {});
+  }, []);
 
   return (
     <div className="min-h-screen bg-[#FDF6F0]">
@@ -147,14 +179,10 @@ export default function HomePage() {
             </div>
           )}
 
-          {loading && (
-            <div className="py-20 text-center text-sm text-stone-400">
-              Curating your picks...
-            </div>
-          )}
+          {loading && <SkeletonGrid />}
 
           {!loading && hasSearched && pageItems.length > 0 && (
-            <ListingGrid items={pageItems} />
+            <ListingGrid items={pageItems} keyword={values.keyword} />
           )}
 
           {hasSearched && !loading && allItems.length === 0 && !error && (

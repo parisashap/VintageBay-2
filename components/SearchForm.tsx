@@ -10,6 +10,7 @@ export type SearchFormValues = {
   sortBy: "best_match" | "price_low" | "price_high" | "newest";
   categoryId: string;
   excludeTerms: string;
+  section: "" | "women" | "men" | "kids";
 };
 
 type SearchFormProps = {
@@ -64,11 +65,35 @@ export default function SearchForm({ values, onChange, onSubmit, loading }: Sear
     onChange({ ...values, categoryId: id || selectedTopId });
   };
 
+  const SECTIONS: { label: string; value: SearchFormValues["section"] }[] = [
+    { label: "All", value: "" },
+    { label: "Women", value: "women" },
+    { label: "Men", value: "men" },
+    { label: "Kids", value: "kids" },
+  ];
+
   return (
     <form className="flex flex-col" onSubmit={(e) => { e.preventDefault(); onSubmit(); }}>
       <p className="text-[11px] font-bold uppercase tracking-widest text-stone-400 mb-4">Filters</p>
 
-      {topCategories.length > 0 && (
+      <div className="pb-3">
+        <label className={labelClass}>Section</label>
+        <div className="flex flex-col gap-1 mt-1">
+          {SECTIONS.map(({ label, value }) => (
+            <button
+              key={label}
+              type="button"
+              onClick={() => onChange({ ...values, section: value, categoryId: "" })}
+              className={`text-left py-1 text-sm font-medium transition ${values.section === value ? "text-stone-900 font-semibold" : "text-stone-400 hover:text-stone-700"}`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
+      <hr className="border-stone-100" />
+
+      {topCategories.length > 0 && !values.section && (
         <>
           <div className="py-3">
             <label className={labelClass}>Category</label>

@@ -16,9 +16,10 @@ async function loadSecrets() {
 }
 
 let secretsLoaded = false;
+const DEPLOY_VERSION = "2";
 
 export async function handler(event: APIGatewayProxyEventV2): Promise<APIGatewayProxyResultV2> {
-  logger.appendKeys({ requestId: event.requestContext?.requestId });
+  logger.appendKeys({ requestId: event.requestContext?.requestId, v: DEPLOY_VERSION });
 
   if (!secretsLoaded) {
     await loadSecrets();

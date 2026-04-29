@@ -55,6 +55,7 @@ type EbayItemSummary = {
   brand?: unknown;
   localizedAspects?: EbayAspect[] | unknown;
   shippingOptions?: EbayShippingOption[] | unknown;
+  buyingOptions?: unknown;
   image?: EbayImage;
   thumbnailImages?: EbayImage[] | unknown;
   itemWebUrl?: unknown;
@@ -69,7 +70,6 @@ const EBAY_BASE_URL =
   EBAY_ENV === "sandbox" ? "https://api.sandbox.ebay.com" : "https://api.ebay.com";
 const EBAY_OAUTH_URL = `${EBAY_BASE_URL}/identity/v1/oauth2/token`;
 const EBAY_BROWSE_URL = `${EBAY_BASE_URL}/buy/browse/v1/item_summary/search`;
-const EBAY_ITEM_URL = `${EBAY_BASE_URL}/buy/browse/v1/item`;
 const EBAY_TAXONOMY_URL = `${EBAY_BASE_URL}/commerce/taxonomy/v1/category_tree/0`;
 
 const CONDITION_MAP: Record<NonNullable<SearchParams["condition"]>, string> = {
@@ -152,11 +152,7 @@ function getAuthHeader() {
   return `Basic ${encoded}`;
 }
 
-async function getAccessToken(): Promise<string> {
-  if (tokenCache && Date.now() < tokenCache.expiresAt) {
-    return tokenCache.token;
-  }
-
+async function fetchAccessToken(): Promise<string> {
   const body = new URLSearchParams({
     grant_type: "client_credentials",
     scope: "https://api.ebay.com/oauth/api_scope",
@@ -183,6 +179,24 @@ async function getAccessToken(): Promise<string> {
     expiresAt: Date.now() + (data.expires_in - 60) * 1000,
   };
   return tokenCache.token;
+}
+
+async function getAccessToken(): Promise<string> {
+  if (tokenCache && Date.now() < tokenCache.expiresAt) {
+    return tokenCache.token;
+  }
+
+  const RETRIES = 3;
+  let lastError: Error = new Error("OAuth failed");
+  for (let attempt = 0; attempt < RETRIES; attempt++) {
+    try {
+      return await fetchAccessToken();
+    } catch (err) {
+      lastError = err instanceof Error ? err : new Error(String(err));
+      if (attempt < RETRIES - 1) await new Promise((r) => setTimeout(r, 400 * (attempt + 1)));
+    }
+  }
+  throw lastError;
 }
 
 function buildFilter(params: SearchParams): string | undefined {
@@ -374,7 +388,10 @@ function rankVintageConfidence(item: { title: string; brand?: string; condition:
 function normalizeItem(item: EbayItemSummary, keyword: string): Listing {
   const priceValue = Number(item.price?.value ?? 0);
   const shippingOptions = Array.isArray(item.shippingOptions) ? item.shippingOptions : [];
-  const shippingCost = shippingOptions[0]?.shippingCost?.value;
+  const shippingCostRaw = shippingOptions[0]?.shippingCost?.value;
+  const shippingCost = typeof shippingCostRaw === "string" || typeof shippingCostRaw === "number" ? Number(shippingCostRaw) : undefined;
+  const buyingOptions = Array.isArray(item.buyingOptions) ? item.buyingOptions : [];
+  const isAuction = buyingOptions.includes("AUCTION");
   const condition = typeof item.condition === "string" ? item.condition : "Unknown";
   const title = typeof item.title === "string" ? item.title : "";
   const brand = readBrand(item);
@@ -402,7 +419,9 @@ function normalizeItem(item: EbayItemSummary, keyword: string): Listing {
     themes: themes.length ? themes : undefined,
     availableQuantity,
     hasMultiSizeOffer: multiSizeOffer,
-    shipping: typeof shippingCost === "string" || typeof shippingCost === "number" ? `$${shippingCost} shipping` : undefined,
+    shippingCost: Number.isFinite(shippingCost) ? shippingCost : undefined,
+    isAuction,
+    shipping: Number.isFinite(shippingCost) ? `$${(shippingCost as number).toFixed(2)} shipping` : undefined,
     image:
       typeof item.image?.imageUrl === "string"
         ? item.image.imageUrl
@@ -413,49 +432,6 @@ function normalizeItem(item: EbayItemSummary, keyword: string): Listing {
   };
 }
 
-async function enrichMissingBrands(
-  items: Listing[],
-  token: string,
-  marketplaceId: string,
-): Promise<Listing[]> {
-  const MAX_LOOKUPS = 24;
-  const output = [...items];
-  const toEnrich = output.slice(0, MAX_LOOKUPS).map((_, i) => i);
-
-  await Promise.all(
-    toEnrich.map(async (index) => {
-      const item = output[index];
-      try {
-        const res = await fetch(`${EBAY_ITEM_URL}/${encodeURIComponent(item.id)}`, {
-          headers: {
-            Authorization: `Bearer ${token}`,
-            "X-EBAY-C-MARKETPLACE-ID": marketplaceId,
-          },
-          cache: "no-store",
-        });
-        if (!res.ok) return;
-        const detail = await res.json();
-        const brand = readBrand(detail);
-        const size = firstAspectValue(detail, ["size", "size type"]) ?? parseSizeFromTitle(item.title);
-        const color = firstAspectValue(detail, ["color"]);
-        const material = firstAspectValue(detail, ["material"]);
-        const isVariationListing = !!detail.itemGroupSummary || !!detail.itemGroupType;
-        output[index] = {
-          ...item,
-          ...(brand?.trim() ? { brand: brand.trim() } : {}),
-          ...(size ? { size } : {}),
-          ...(color ? { color } : {}),
-          ...(material ? { material } : {}),
-          ...(isVariationListing ? { hasMultiSizeOffer: true } : {}),
-        };
-      } catch {
-        // Best-effort enrichment only.
-      }
-    }),
-  );
-
-  return output;
-}
 
 function hasY2KToken(text: string): boolean {
   const t = text.toLowerCase();
@@ -622,53 +598,44 @@ export async function searchEbay(params: SearchParams): Promise<SearchResponse> 
   }
 
   const marketplaceId = params.marketplaceId || process.env.EBAY_MARKETPLACE_ID || "EBAY_US";
-
-  const requestedLimit = params.limit ?? 24;
-  const browseLimit = requestedLimit;
+  const browseLimit = params.limit ?? 24;
   const baseOffset = params.offset ?? 0;
-  const CANDIDATE_PAGES = 4;
+  const INITIAL_PAGES = 4;
+  const EXTRA_PAGES = 2;
+  const MIN_RESULTS = 12;
   const CONCURRENCY = 4;
 
-  // Token fetch and Claude query expansion are independent — run in parallel to save ~200–400ms.
   const [token, queryVariants] = await Promise.all([
     getAccessToken(),
     generateSearchQueries(params.keyword, { gender: params.gender })
       .catch(() => buildQueryVariants(params)),
   ]);
 
-  const fetchTasks: (() => Promise<EbayItemSummary[]>)[] = [];
-  for (const qv of queryVariants) {
-    for (let page = 0; page < CANDIDATE_PAGES; page += 1) {
-      const browseOffset = baseOffset + page * browseLimit;
-      fetchTasks.push(() => fetchBrowseSearch(token, marketplaceId, params, qv, browseLimit, browseOffset));
+  const rawMap = new Map<string, EbayItemSummary>();
+
+  const fetchPageRange = async (startPage: number, numPages: number) => {
+    const tasks: (() => Promise<EbayItemSummary[]>)[] = [];
+    for (const qv of queryVariants) {
+      for (let page = startPage; page < startPage + numPages; page++) {
+        const browseOffset = baseOffset + page * browseLimit;
+        tasks.push(() => fetchBrowseSearch(token, marketplaceId, params, qv, browseLimit, browseOffset));
+      }
     }
-  }
-
-  const fetchResults = await runConcurrent(fetchTasks, CONCURRENCY);
-  const rawResultsArrays = fetchResults
-    .filter((result): result is PromiseFulfilledResult<EbayItemSummary[]> => result.status === "fulfilled")
-    .map((result) => result.value);
-
-  if (!rawResultsArrays.length) {
-    const firstFailure = fetchResults.find(
-      (result): result is PromiseRejectedResult => result.status === "rejected",
-    );
-    throw new Error(firstFailure?.reason instanceof Error ? firstFailure.reason.message : "Search failed");
-  }
-
-  // Dedupe by itemId across both searches
-  const mergedMap = new Map<string, EbayItemSummary>();
-  for (const arr of rawResultsArrays) {
-    for (const item of arr) {
-      const id = item?.itemId;
-      if (typeof id === "string" && id) mergedMap.set(id, item);
+    const results = await runConcurrent(tasks, CONCURRENCY);
+    const fulfilled = results.filter((r): r is PromiseFulfilledResult<EbayItemSummary[]> => r.status === "fulfilled");
+    if (!fulfilled.length) {
+      const firstFailure = results.find((r): r is PromiseRejectedResult => r.status === "rejected");
+      throw new Error(firstFailure?.reason instanceof Error ? firstFailure.reason.message : "Search failed");
     }
-  }
-  const mergedRaw = Array.from(mergedMap.values());
+    for (const arr of fulfilled.flatMap((r) => [r.value])) {
+      for (const item of arr) {
+        const id = item?.itemId;
+        if (typeof id === "string" && id) rawMap.set(id, item);
+      }
+    }
+  };
 
-  // Normalize using the base keyword (not the variant) so scoring stays consistent
-  const normalizedItems: Listing[] = mergedRaw.map((item) => normalizeItem(item, params.keyword));
-  const enrichedItems = await enrichMissingBrands(normalizedItems, token, marketplaceId);
+  await fetchPageRange(0, INITIAL_PAGES);
 
   const strictness = params.strictness ?? "balanced";
   const minConfidence = strictness === "strict" ? 65 : strictness === "balanced" ? 45 : 0;
@@ -710,7 +677,6 @@ export async function searchEbay(params: SearchParams): Promise<SearchResponse> 
       const aFastFashion = isFastFashionBrand(a.brand);
       const bFastFashion = isFastFashionBrand(b.brand);
       if (aFastFashion !== bFastFashion) return aFastFashion ? 1 : -1;
-
       const sortBy = params.sortBy ?? "best_match";
       if (sortBy === "price_low") return a.price - b.price || b.vintageConfidence - a.vintageConfidence;
       if (sortBy === "price_high") return b.price - a.price || b.vintageConfidence - a.vintageConfidence;
@@ -722,26 +688,17 @@ export async function searchEbay(params: SearchParams): Promise<SearchResponse> 
       return b.vintageConfidence - a.vintageConfidence || a.price - b.price;
     });
 
-  type FilterStage = {
-    minConfidence: number;
-    requireUsed: boolean;
-    enforceEra: boolean;
-    enforceGender: boolean;
-  };
+  type FilterStage = { minConfidence: number; requireUsed: boolean; enforceEra: boolean; enforceGender: boolean };
+  const TITLE_VINTAGE_SIGNALS = /\bvintage\b|\bvtg\b|\by2k\b|\b90s\b|\b80s\b|\b70s\b|\b2000s\b/i;
 
-  const TITLE_VINTAGE_SIGNALS = /\bvintage\b|\bvtg\b|\by2k\b|\b90s\b|\b80s\b|\b70s\b|\b2000s\b|\b00s\b|\bearly 2000s\b/i;
-
-  const filterByStage = (stage: FilterStage): Listing[] =>
-    enrichedItems.filter((item) => {
+  const filterByStage = (items: Listing[], stage: FilterStage): Listing[] =>
+    items.filter((item) => {
       if (!TITLE_VINTAGE_SIGNALS.test(item.title)) return false;
-
-      // Block explicit garbage brand values only — missing brand is fine, scored lower by confidence
       const brandNorm = normalizeBrand(item.brand ?? "");
       if (brandNorm && BLOCKED_BRANDS.has(brandNorm)) return false;
       if (typeof item.availableQuantity === "number" && item.availableQuantity > 1) return false;
       if (item.hasMultiSizeOffer) return false;
       if (isNewWithTags(item.condition, item.conditionId)) return false;
-
       const haystack = buildListingHaystack(item);
       if (haystack.includes("new with tags") || /\bnwt\b/.test(haystack)) return false;
       if (!matchesText(haystack, params.brand)) return false;
@@ -749,80 +706,58 @@ export async function searchEbay(params: SearchParams): Promise<SearchResponse> 
       if (!matchesText(haystack, params.color)) return false;
       if (!matchesText(haystack, params.material)) return false;
       if (excludeTerms.some((term) => haystack.includes(term))) return false;
-
       if (stage.enforceEra && !matchesEra(haystack)) return false;
       if (stage.enforceGender && !matchesGender(haystack)) return false;
-
-      // Pre-owned filter: trust eBay's tag, accept at normal threshold
-      // Used filter: accept any non-new condition but apply +10 confidence penalty
       if (params.condition === "preowned" && !isPreOwnedCondition(item.condition)) return false;
       const usedPenalty = params.condition === "used" && !isPreOwnedCondition(item.condition) ? 10 : 0;
       if (stage.minConfidence > 0 && item.vintageConfidence < stage.minConfidence + usedPenalty) return false;
-
       if (stage.requireUsed && !isUsedCondition(item.condition)) return false;
-
       return true;
     });
 
-  const primaryStage: FilterStage = {
-    minConfidence,
-    requireUsed: strictness === "strict",
-    enforceEra: true,
-    enforceGender: true,
-  };
-  const fallbackStage: FilterStage = {
-    minConfidence: strictness === "strict" ? 55 : strictness === "balanced" ? 35 : 0,
-    requireUsed: false,
-    enforceEra: false,
-    enforceGender: false,
-  };
-  const backupStage: FilterStage = {
-    minConfidence: 0,
-    requireUsed: false,
-    enforceEra: false,
-    enforceGender: false,
+  const primaryStage: FilterStage = { minConfidence, requireUsed: strictness === "strict", enforceEra: true, enforceGender: true };
+  const fallbackStage: FilterStage = { minConfidence: strictness === "strict" ? 55 : strictness === "balanced" ? 35 : 0, requireUsed: false, enforceEra: false, enforceGender: false };
+  const backupStage: FilterStage = { minConfidence: 0, requireUsed: false, enforceEra: false, enforceGender: false };
+
+  const runFilters = (items: Listing[]): Listing[] => {
+    const primary = filterByStage(items, primaryStage);
+    if (primary.length > 0) return primary;
+    const fallback = filterByStage(items, fallbackStage);
+    if (fallback.length > 0) return fallback;
+    return filterByStage(items, backupStage);
   };
 
-  const primaryItems = filterByStage(primaryStage);
-  const filteredItems =
-    primaryItems.length > 0
-      ? primaryItems
-      : (() => {
-          const fallbackItems = filterByStage(fallbackStage);
-          if (fallbackItems.length > 0) return fallbackItems;
-          return filterByStage(backupStage);
-        })();
+  let normalizedItems = Array.from(rawMap.values()).map((item) => normalizeItem(item, params.keyword));
+  let filteredItems = runFilters(normalizedItems);
+
+  // If not enough results, fetch more pages and re-filter the expanded set
+  if (filteredItems.length < MIN_RESULTS) {
+    await fetchPageRange(INITIAL_PAGES, EXTRA_PAGES);
+    normalizedItems = Array.from(rawMap.values()).map((item) => normalizeItem(item, params.keyword));
+    filteredItems = runFilters(normalizedItems);
+  }
+
   const scoredItems = sortListings(filteredItems);
 
+  const RERANK_CAP = 12;
   let rankedItems = scoredItems;
   if (scoredItems.length > 3) {
     try {
-      const rerankInput = scoredItems.map((item) => ({
-        id: item.id,
-        title: item.title,
-        brand: item.brand,
-        price: item.price,
-        condition: item.condition,
-        themes: item.themes,
-        vintageConfidence: item.vintageConfidence,
+      const toRank = scoredItems.slice(0, RERANK_CAP);
+      const rerankInput = toRank.map((item) => ({
+        id: item.id, title: item.title, brand: item.brand, price: item.price,
+        condition: item.condition, themes: item.themes, vintageConfidence: item.vintageConfidence,
       }));
       const rankedIds = await reRankListings(rerankInput, params.keyword);
       const idIndex = new Map(rankedIds.map((id, i) => [id, i]));
-      rankedItems = [...scoredItems].sort((a, b) => {
-        const ai = idIndex.get(a.id) ?? scoredItems.length;
-        const bi = idIndex.get(b.id) ?? scoredItems.length;
-        return ai - bi;
-      });
+      rankedItems = [
+        ...[...toRank].sort((a, b) => (idIndex.get(a.id) ?? RERANK_CAP) - (idIndex.get(b.id) ?? RERANK_CAP)),
+        ...scoredItems.slice(RERANK_CAP),
+      ];
     } catch {
       // Fall back to score-based order
     }
   }
 
-  return {
-    total: rankedItems.length,
-    offset: 0,
-    limit: rankedItems.length,
-    hasMore: false,
-    items: rankedItems,
-  };
+  return { total: rankedItems.length, offset: 0, limit: rankedItems.length, hasMore: false, items: rankedItems };
 }

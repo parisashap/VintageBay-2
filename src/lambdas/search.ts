@@ -23,7 +23,7 @@ async function loadSecrets() {
 }
 
 let secretsLoaded = false;
-const DEPLOY_VERSION = "4";
+const DEPLOY_VERSION = "5";
 
 export async function handler(event: APIGatewayProxyEventV2): Promise<APIGatewayProxyResultV2> {
   logger.appendKeys({ requestId: event.requestContext?.requestId, v: DEPLOY_VERSION });
@@ -34,6 +34,10 @@ export async function handler(event: APIGatewayProxyEventV2): Promise<APIGateway
   }
 
   const q = event.queryStringParameters ?? {};
+
+  if (q.warmup === "true") {
+    return { statusCode: 200, headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" }, body: '{"warmup":true}' };
+  }
 
   logger.info("Search request", { keyword: q.keyword, brand: q.brand, era: q.era, sortBy: q.sortBy });
 

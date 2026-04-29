@@ -39,12 +39,20 @@ function getSignalTags(item: Listing): { label: string; kind: "theme" | "signal"
 }
 
 
-export default function ListingCard({ item }: { item: Listing }) {
+const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "";
+const TRACK_PATH = API_BASE ? `${API_BASE}/track` : null;
+
+function trackClick(itemId: string, keyword: string) {
+  if (!TRACK_PATH) return;
+  fetch(`${TRACK_PATH}?itemId=${encodeURIComponent(itemId)}&keyword=${encodeURIComponent(keyword)}`, { keepalive: true }).catch(() => {});
+}
+
+export default function ListingCard({ item, keyword }: { item: Listing; keyword: string }) {
   const tags = getSignalTags(item);
 
   return (
     <article className="group flex flex-col gap-2">
-      <a href={item.url} target="_blank" rel="noreferrer" className="block overflow-hidden rounded-lg bg-stone-100">
+      <a href={item.url} target="_blank" rel="noreferrer" onClick={() => trackClick(item.id, keyword)} className="block overflow-hidden rounded-lg bg-stone-100">
         <div className="aspect-[4/5] overflow-hidden">
           {item.image ? (
             // eslint-disable-next-line @next/next/no-img-element
@@ -66,9 +74,25 @@ export default function ListingCard({ item }: { item: Listing }) {
           </h3>
         </a>
 
-        <div className="text-sm font-bold text-stone-900">${item.price.toFixed(2)}</div>
+        <div className="flex items-center gap-2 flex-wrap">
+          <div className="text-sm font-bold text-stone-900">
+            ${(item.price + (item.shippingCost ?? 0)).toFixed(2)}
+          </div>
+          {item.isAuction && (
+            <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-700">
+              Auction
+            </span>
+          )}
+        </div>
 
-        {item.shipping && <div className="text-xs text-stone-400">{item.shipping}</div>}
+        {item.shippingCost != null && (
+          <div className="text-xs text-stone-400">
+            ${item.price.toFixed(2)} + ${item.shippingCost.toFixed(2)} shipping
+          </div>
+        )}
+        {item.shippingCost == null && item.shipping && (
+          <div className="text-xs text-stone-400">{item.shipping}</div>
+        )}
 
         {item.size && <div className="text-xs text-stone-500">Size {item.size}</div>}
 
@@ -78,14 +102,7 @@ export default function ListingCard({ item }: { item: Listing }) {
           </p>
         )}
 
-        <a
-          href={item.url}
-          target="_blank"
-          rel="noreferrer"
-          className="mt-1 text-xs font-medium text-stone-400 hover:text-stone-700 hover:underline"
-        >
-          View on eBay →
-        </a>
+        <div className="text-xs text-stone-500">Authentic Score: {item.vintageConfidence}%</div>
       </div>
     </article>
   );

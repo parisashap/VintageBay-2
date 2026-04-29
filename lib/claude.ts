@@ -107,7 +107,7 @@ export async function reRankListings(items: RerankItem[], keyword: string): Prom
 
   const response = await client.messages.create({
     model: "claude-haiku-4-5-20251001",
-    max_tokens: 1024,
+    max_tokens: 512,
     system: [{ type: "text", text: RERANK_SYSTEM, cache_control: { type: "ephemeral" } }],
     messages: [{ role: "user", content: `Keyword: "${keyword}"\n\nListings:\n${JSON.stringify(payload)}` }],
   });

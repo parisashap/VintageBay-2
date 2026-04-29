@@ -73,6 +73,22 @@ export class VintageFinderStack extends cdk.Stack {
 
 
 
+    // ─── Track Lambda ─────────────────────────────────────────────────────────
+    const trackFn = new lambdaNode.NodejsFunction(this, "TrackFn", {
+      entry: path.join(rootDir, "src/lambdas/track.ts"),
+      handler: "handler",
+      runtime: lambda.Runtime.NODEJS_22_X,
+      timeout: cdk.Duration.seconds(5),
+      memorySize: 128,
+      depsLockFilePath,
+      tracing: lambda.Tracing.ACTIVE,
+      bundling: { minify: true, forceDockerBundling: false, externalModules: ["@aws-sdk/*"] },
+      environment: {
+        POWERTOOLS_SERVICE_NAME: "vintage-finder",
+        POWERTOOLS_METRICS_NAMESPACE: "VintageFinder",
+      },
+    });
+
     // ─── Parse-Search Lambda ──────────────────────────────────────────────────
     const parseSearchFn = new lambdaNode.NodejsFunction(this, "ParseSearchFn", {
       entry: path.join(rootDir, "src/lambdas/parse-search.ts"),
@@ -141,6 +157,12 @@ export class VintageFinderStack extends cdk.Stack {
       integration: new integrations.HttpLambdaIntegration("ParseSearchIntegration", parseSearchFn),
     });
 
+    api.addRoutes({
+      path: "/track",
+      methods: [apigateway.HttpMethod.GET],
+      integration: new integrations.HttpLambdaIntegration("TrackIntegration", trackFn),
+    });
+
     // ─── S3 + CloudFront (Frontend) ───────────────────────────────────────────
     const siteBucket = new s3.Bucket(this, "SiteBucket", {
       blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
@@ -194,15 +216,15 @@ export class VintageFinderStack extends cdk.Stack {
       new cloudwatch.GraphWidget({
         title: "Search Success / Error Rate",
         left: [
-          new cloudwatch.Metric({ namespace: "VintageFinder", metricName: "SearchSuccess", statistic: "Sum", period: cdk.Duration.minutes(1), color: "#2ca02c" }),
-          new cloudwatch.Metric({ namespace: "VintageFinder", metricName: "SearchError", statistic: "Sum", period: cdk.Duration.minutes(1), color: "#d62728" }),
+          new cloudwatch.Metric({ namespace: "VintageFinder", metricName: "SearchSuccess", dimensionsMap: { service: "search" }, statistic: "Sum", period: cdk.Duration.minutes(1), color: "#2ca02c" }),
+          new cloudwatch.Metric({ namespace: "VintageFinder", metricName: "SearchError", dimensionsMap: { service: "search" }, statistic: "Sum", period: cdk.Duration.minutes(1), color: "#d62728" }),
         ],
         width: 12,
       }),
       new cloudwatch.GraphWidget({
         title: "Search — Avg Results Returned",
         left: [
-          new cloudwatch.Metric({ namespace: "VintageFinder", metricName: "ResultCount", statistic: "Average", period: cdk.Duration.minutes(1), color: "#1f77b4" }),
+          new cloudwatch.Metric({ namespace: "VintageFinder", metricName: "ResultCount", dimensionsMap: { service: "search" }, statistic: "Average", period: cdk.Duration.minutes(1), color: "#1f77b4" }),
         ],
         width: 12,
       }),
@@ -225,6 +247,13 @@ export class VintageFinderStack extends cdk.Stack {
         left: [
           new cloudwatch.Metric({ namespace: "AWS/ApiGateway", metricName: "4xx", dimensionsMap: { ApiId: api.apiId }, statistic: "Sum", period: cdk.Duration.minutes(1), label: "4xx", color: "#ff7f0e" }),
           new cloudwatch.Metric({ namespace: "AWS/ApiGateway", metricName: "5xx", dimensionsMap: { ApiId: api.apiId }, statistic: "Sum", period: cdk.Duration.minutes(1), label: "5xx", color: "#d62728" }),
+        ],
+        width: 12,
+      }),
+      new cloudwatch.GraphWidget({
+        title: "Item Clicks",
+        left: [
+          new cloudwatch.Metric({ namespace: "VintageFinder", metricName: "ItemClick", dimensionsMap: { service: "track" }, statistic: "Sum", period: cdk.Duration.minutes(1), color: "#9467bd" }),
         ],
         width: 12,
       }),
