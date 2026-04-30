@@ -4,8 +4,7 @@
 
 A full-stack AI-powered vintage clothing finder built on AWS. Searches eBay in real time, scores every listing with a custom vintage confidence algorithm, expands search queries with Claude Haiku, and re-ranks results for a Y2K/90s audience.
 
-**Live:** https://d1rq9zj6tfb1ti.cloudfront.net  
-**API:** https://ifd8bpqmvd.execute-api.us-west-1.amazonaws.com
+**Live:** https://d1rq9zj6tfb1ti.cloudfront.net
 
 ---
 
@@ -180,9 +179,9 @@ bash scripts/check-quota.sh
 cd infra && npx cdk deploy --region us-west-1
 
 # Frontend changes only
-cd .. && NEXT_PUBLIC_API_URL=https://ifd8bpqmvd.execute-api.us-west-1.amazonaws.com bash scripts/build-aws.sh
-aws s3 sync out/ s3://vintagefinderstack-sitebucket397a1860-o5sh3lcsr7qg --delete --region us-west-1
-aws cloudfront create-invalidation --distribution-id E3HX2C8UO6OIQQ --paths "/*" --region us-west-1
+cd .. && NEXT_PUBLIC_API_URL=<YOUR_API_URL> bash scripts/build-aws.sh
+aws s3 sync out/ s3://<YOUR_S3_BUCKET> --delete --region us-west-1
+aws cloudfront create-invalidation --distribution-id <YOUR_CF_DISTRIBUTION_ID> --paths "/*" --region us-west-1
 ```
 
 > **Note:** CDK only detects Lambda changes if the entry file (`src/lambdas/*.ts`) is modified. Changes to shared libs (`lib/ebay.ts`, `lib/claude.ts`) require bumping `DEPLOY_VERSION` in the entry file to force a re-bundle.
