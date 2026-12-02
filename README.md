@@ -4,8 +4,6 @@
 
 A full-stack AI-powered vintage clothing finder built on AWS. Searches eBay in real time, scores every listing with a custom vintage confidence algorithm, expands search queries with Claude Haiku, and re-ranks results for a Y2K/90s audience.
 
-**Live:** https://d1rq9zj6tfb1ti.cloudfront.net
-
 ---
 
 ## Table of Contents
